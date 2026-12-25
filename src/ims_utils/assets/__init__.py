@@ -1,26 +1,27 @@
-"""Assets API."""
+"""Assets API.
+
+The matrix lists live in the ``ionblank`` package (installed by the ``matrix`` extra) and follow
+its schema: the m/z column is named ``mz``, not ``mzs``.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from koyo.system import get_module_path
-
-HERE = Path(get_module_path("ims_utils.assets", "__init__.py")).parent.resolve()
-
 
 def get_matrix_tables() -> list[Path]:
-    """Return list of matrix tables."""
-    path = HERE / "matrix"
-    return list(path.glob("*.csv"))
+    """Return the paths of the matrix lists packaged with ionblank (m/z column ``mz``)."""
+    from ionblank.library import available_lists, list_path
+
+    return [list_path(matrix, polarity) for matrix, polarity in available_lists()]
 
 
 def find_matrix(matrix: str, polarity: str) -> Path | None:
-    """Find matrix table."""
-    path = HERE / "matrix"
+    """Return the path of an ionblank matrix list (m/z column ``mz``), or None when there is no such list."""
+    from ionblank.library import available_lists, list_path
+
     matrix = matrix.lower()
     polarity = polarity.lower()
-    filename = path / f"{matrix};{polarity}.csv"
-    if filename.exists():
-        return filename
+    if (matrix, polarity) in available_lists():
+        return list_path(matrix, polarity)
     return None

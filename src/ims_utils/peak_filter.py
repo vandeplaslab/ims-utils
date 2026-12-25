@@ -6,9 +6,11 @@ import typing as ty
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 from koyo.timer import MeasureTimer
 from loguru import logger
+
+if ty.TYPE_CHECKING:
+    from ionblank import BackgroundFlags
 
 Polarity = ty.Literal["positive", "negative"]
 GroupResult = list[tuple[list[int], list[float]]]
@@ -140,59 +142,87 @@ class PeakFilter:
         )
         return self._indices_by_mz_merge
 
-    def filter_by_matrix(
+    def flag_by_matrix(
         self,
-        matrix: ty.Literal["dmaca", "mapca", "chca", "nedc"] | str,
-        polarity: ty.Literal["auto", "positive", "negative"] | str = "auto",
+        matrix: str,
+        polarity: str = "auto",
         mz_tol: float = 5e-3,
         mz_ppm: float = 0,
-        **_kwargs: ty.Any,
-    ) -> npt.NDArray:
-        """Remove peaks matching a reference matrix peak list.
+        min_evidence: str = "legacy",
+    ) -> BackgroundFlags:
+        """Flag every peak matching a reference matrix ion list, without removing any.
 
-        Returns and caches original input indices to keep. ``polarity="auto"``
-        uses the polarity supplied to this object.
+        Parameters
+        ----------
+        matrix : str
+            Matrix key, name or alias; may carry the polarity, as in ``"mapca;negative"``.
+        polarity : str
+            Ion polarity; ``"auto"`` uses the polarity supplied to this object.
+        mz_tol : float
+            Absolute m/z tolerance in Da.
+        mz_ppm : float
+            Relative tolerance in ppm; when nonzero it replaces ``mz_tol``.
+        min_evidence : str
+            Weakest ionblank evidence level that flags a peak.
+
+        Returns
+        -------
+        BackgroundFlags
+            Flags and the matched list entry per peak, aligned with ``mzs``.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the matrix is unknown or has no list for the polarity.
+        ImportError
+            If ionblank, installed by the ``matrix`` extra, is not available.
         """
-        from koyo.utilities import find_nearest_index
-
-        from ims_utils.assets import find_matrix
-        from ims_utils.spectrum import ppm_error
+        try:
+            import ionblank
+        except ImportError as exc:
+            raise ImportError(
+                "Matrix lists require the `ionblank` package. Install it with the `matrix` extra: ims-utils[matrix]"
+            ) from exc
 
         assert mz_tol is not None and mz_tol > 0, "M/z tolerance must be greater than 0"
-        if not any([mz_ppm, mz_tol]):
-            raise ValueError("Either `mz_ppm` or `mz_tol` must be specified")
 
+        polarity = polarity.lower()
+        if polarity == "auto" and ";" not in matrix:
+            polarity = self.polarity
+
+        kws: dict[str, ty.Any] = {"ppm": mz_ppm} if mz_ppm else {"mz_tol": mz_tol}
+        try:
+            # a polarity carried by the matrix selection wins over the argument
+            chosen = None if ";" in matrix else polarity
+            return ionblank.flag_matrix(self.mzs, matrix, chosen, min_evidence=min_evidence, **kws)
+        except KeyError as exc:
+            raise FileNotFoundError(f"Matrix list not found. Matrix={matrix}; Polarity={polarity}") from exc
+
+    def filter_by_matrix(
+        self,
+        matrix: str,
+        polarity: str = "auto",
+        mz_tol: float = 5e-3,
+        mz_ppm: float = 0,
+        min_evidence: str = "legacy",
+        **_kwargs: ty.Any,
+    ) -> npt.NDArray:
+        """Select the peaks that do not match a reference matrix ion list.
+
+        Returns and caches original input indices to keep. Every peak within the
+        tolerance of a listed ion is left out. See :meth:`flag_by_matrix` for the
+        parameters.
+        """
         with MeasureTimer() as timer:
-            matrix = matrix.lower()
-            if ";" in matrix:
-                matrix, polarity = matrix.split(";")
-
-            polarity = polarity.lower()
-            if polarity == "auto":
-                polarity = self.polarity
-
-            filename = find_matrix(matrix, polarity)
-            if not filename or not filename.exists():
-                raise FileNotFoundError(f"Matrix file not found: {filename}. Matrix={matrix}; Polarity={polarity}")
-            peaklist = pd.read_csv(filename, sep=",")
-
-            # find indices
-            matrix_mzs = peaklist.mzs.values
-            matrix_indices = find_nearest_index(self.mzs, matrix_mzs)
-            if mz_ppm:
-                ppm = abs(ppm_error(matrix_mzs, self.mzs[matrix_indices]))
-                indices_to_remove = matrix_indices[ppm < mz_ppm]
-            else:
-                tol = np.abs(matrix_mzs - self.mzs[matrix_indices])
-                indices_to_remove = matrix_indices[tol < mz_tol]
-            self._indices_by_matrix = np.setdiff1d(np.arange(len(self.mzs)), indices_to_remove)
-            n_idx = len(self._indices_by_matrix)  # type: ignore[arg-type]
-            n = len(self.mzs) - n_idx
+            flags = self.flag_by_matrix(
+                matrix, polarity=polarity, mz_tol=mz_tol, mz_ppm=mz_ppm, min_evidence=min_evidence
+            )
+            self._indices_by_matrix = flags.keep_indices
         logger.trace(
-            f"[MATRIX] Found {n_idx:,} groups (reduction of {n:,}) in {timer()} (matrix={matrix}; polarity={polarity};"
-            f" tol={mz_tol}; ppm={mz_ppm})"
+            f"[MATRIX] Found {len(flags.keep_indices):,} groups (reduction of {flags.n_flagged:,}) in {timer()}"
+            f" (matrix={matrix}; polarity={polarity}; tol={mz_tol}; ppm={mz_ppm}; min_evidence={min_evidence})"
         )
-        return self._indices_by_matrix  # type: ignore[return-value]
+        return self._indices_by_matrix
 
     def filter_by_kendrick_mass(
         self, ref: str | float, filters: list[tuple[float, float, float, float]], **_kwargs: ty.Any
@@ -202,6 +232,8 @@ class PeakFilter:
         Each region is ``(min_mz, max_mz, max_kmd, min_kmd)``. Returns and
         caches original input indices that remain after excluding those regions.
         """
+        import pandas as pd
+
         from ims_utils.kendrick import calculate_kendrick_mass_defect, filter_by_rules
 
         with MeasureTimer() as timer:

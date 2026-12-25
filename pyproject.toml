@@ -54,10 +54,14 @@ batch = [
     "mpire",
     "patsy",
 ]
+matrix = [
+    "ionblank",
+]
 test = [
     "pytest>=6.0",
     "pytest-cov",
-    "pytest-pretty"
+    "pytest-pretty",
+    "ims_utils[matrix]",
 ]
 dev = [
     "ipython",
@@ -73,7 +77,8 @@ dev = [
 test = [
     "pytest>=6.0",
     "pytest-cov",
-    "pytest-pretty"
+    "pytest-pretty",
+    "ims_utils[matrix]",
 ]
 dev = [
     { include-group = "test" },
@@ -109,6 +114,9 @@ repository = "https://github.com/vandeplaslab/ims-utils"
 
 [tool.setuptools_scm]
 write_to = "src/ims_utils/_version.py"
+
+[tool.uv.sources]
+ionblank = { path = "../ionblank", editable = true }
 
 # https://github.com/charliermarsh/ruff
 [tool.ruff]

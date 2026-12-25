@@ -24,7 +24,7 @@ uv add 'ims-utils[html,batch]'
 
 The declared `oms` extra is restricted to Python versions below 3.10, so it cannot install `pyopenms` alongside this package's Python >=3.10 requirement. Install a compatible `pyopenms` build separately if you need OpenMS centroiding. `centroid_to_profile_ppm` optionally uses the undeclared `ms_peak_picker` package. Other optional utilities have undeclared imports: `fiducials` needs `opencv-python` and `natsort`, and all `detect` centroid helpers need `pyopenms`.
 
-The `peak_filter` and `kendrick` modules use pandas and are available with the `batch` extra.
+The `kendrick` module and `PeakFilter.filter_by_kendrick_mass` use pandas and are available with the `batch` extra. `PeakFilter.filter_by_matrix`, `PeakFilter.flag_by_matrix` and `ims_utils.assets` use the matrix lists of `ionblank`, installed with the `matrix` extra.
 
 ## Examples
 
